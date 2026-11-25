@@ -131,8 +131,8 @@ append_block() {
 }
 
 update_software() {
-  local pac='' aur_updates='' svr='' rc
-  local pac_count=0 aur_count=0 svr_count=0
+  local pac='' aur_updates='' srv='' rc
+  local pac_count=0 aur_count=0 srv_count=0
   local tooltip='' alt='uptodate'
   local errors=()
 
@@ -163,18 +163,18 @@ update_software() {
     # for passwords/host keys, ConnectTimeout bounds the connect, ServerAlive
     # drops a link that dies mid-check, and timeout caps a stuck remote run.
     # ssh passes through checkupdates' exit code; 255 = ssh itself failed
-    svr=$(timeout 120 ssh -o BatchMode=yes -o ConnectTimeout=5 \
+    srv=$(timeout 120 ssh -o BatchMode=yes -o ConnectTimeout=5 \
       -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
       srv checkupdates 2>/dev/null)
     rc=$?
     case $rc in
     0) ;;
-    2) svr='' ;;
-    124) errors+=("svr: timed out after 120s") ;;
-    255) errors+=("svr: ssh failed (exit $rc)") ;;
-    *) errors+=("svr: checkupdates failed (exit $rc)") ;;
+    2) srv='' ;;
+    124) errors+=("srv: timed out after 120s") ;;
+    255) errors+=("srv: ssh failed (exit $rc)") ;;
+    *) errors+=("srv: checkupdates failed (exit $rc)") ;;
     esac
-    svr_count=$(count_lines "$svr")
+    srv_count=$(count_lines "$srv")
   fi
 
   if ((${#errors[@]} > 0)); then
@@ -182,15 +182,15 @@ update_software() {
     return
   fi
 
-  if ((pac_count == 0 && aur_count == 0 && svr_count == 0)); then
+  if ((pac_count == 0 && aur_count == 0 && srv_count == 0)); then
     tooltip='Up to date'
   else
     ((pac_count > 0)) && alt='pac' || alt='nopac'
     ((aur_count > 0)) && alt+='_aur'
-    ((svr_count > 0)) && alt+='_svr'
+    ((srv_count > 0)) && alt+='_srv'
 
-    if ((svr_count > 0)); then
-      tooltip+=$(append_block "svr" "$svr_count" "$(trim_lines "$svr")")
+    if ((srv_count > 0)); then
+      tooltip+=$(append_block "srv" "$srv_count" "$(trim_lines "$srv")")
       tooltip+=$'\n'
     fi
 

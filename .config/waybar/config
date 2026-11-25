@@ -111,11 +111,11 @@
       "error": "",
       "pac": "",
       "pac_aur": "°",
-      "pac_svr": "†",
-      "pac_aur_svr": "†°",
+      "pac_srv": "†",
+      "pac_aur_srv": "†°",
       "nopac_aur": " °",
-      "nopac_svr": "†",
-      "nopac_aur_svr": "† °"
+      "nopac_srv": "†",
+      "nopac_aur_srv": "† °"
     },
     "return-type": "json",
     "exec": "waybar-updates display software",
