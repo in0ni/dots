@@ -5,6 +5,7 @@ readonly CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}"
 readonly SOFTWARE_CACHE="$CACHE_DIR/waybar-updates.software"
 readonly FIRMWARE_CACHE="$CACHE_DIR/waybar-updates.firmware"
 readonly MAX_LINES=15
+readonly LOCK_WAIT=300 # seconds to wait for an in-progress refresh
 
 usage() {
   printf 'Usage: %s refresh <software|firmware|all>\n' "${0##*/}" >&2
@@ -31,11 +32,15 @@ trim_lines() {
   fi
 }
 
+# waybar renders custom-module tooltips as pango markup: escape untrusted text
+# (package lines, LVFS names/summaries) so a stray & or < can't break it
+markup_escape() {
+  sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
 normalize_tooltip() {
   local text=$1
-  text=${text%$'\n'}
-  text=${text//$'\n'/$'\r'}
-  printf '%s' "$text"
+  printf '%s' "${text%$'\n'}"
 }
 
 # write_cache <file> <tooltip> <alt> [error...]
@@ -62,7 +67,7 @@ write_cache() {
     alt='error'
     tooltip="Check failed ($now):"
     for err; do
-      tooltip+=$'\n'"  $err"
+      tooltip+=$'\n'"  $(printf '%s' "$err" | markup_escape)"
     done
     if [[ -n $last_ok ]]; then
       tooltip+=$'\n\n'"Last successful check (${last_ok_at}):"$'\n'"$last_ok"
@@ -71,9 +76,39 @@ write_cache() {
 
   tooltip=$(normalize_tooltip "$tooltip")
 
-  jq -cn --arg tooltip "$tooltip" --arg alt "$alt" \
+  # Atomic replace: build the JSON in a temp file in the same directory, then
+  # rename over the cache, so `display` never sees an empty or partial file.
+  local tmp
+  tmp=$(mktemp "$file.XXXXXX") || return 1
+  if jq -cn --arg tooltip "$tooltip" --arg alt "$alt" \
     --arg last_ok "$last_ok" --arg last_ok_at "$last_ok_at" \
-    '{$tooltip, $alt, $last_ok, $last_ok_at}' >"$file"
+    '{$tooltip, $alt, $last_ok, $last_ok_at}' >"$tmp" &&
+    chmod 644 "$tmp" && mv -f "$tmp" "$file"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+# refresh_locked <cache-file> <update-function>
+# One refresh per cache at a time (timer vs. right-click). If another refresh
+# of the same cache is already running, wait for it and use its result rather
+# than repeating the check; the caller's waybar signal then shows fresh data.
+refresh_locked() {
+  local cache=$1 fn=$2 lock fd
+  lock="${XDG_RUNTIME_DIR:-$CACHE_DIR}/${cache##*/}.lock"
+
+  exec {fd}>>"$lock" || return 1
+  if flock -n "$fd"; then
+    "$fn"
+  elif flock -w "$LOCK_WAIT" "$fd"; then
+    printf '%s: %s refresh already ran, using its result\n' "${0##*/}" "${cache##*.}" >&2
+  else
+    printf '%s: gave up waiting %ss for running %s refresh\n' "${0##*/}" "$LOCK_WAIT" "${cache##*.}" >&2
+    exec {fd}>&-
+    return 1
+  fi
+  exec {fd}>&-
 }
 
 read_cache() {
@@ -92,7 +127,7 @@ append_block() {
 
   [[ -n $body ]] || return 0
 
-  printf '(%s) %s:\n%s\n' "$count" "$label" "$(printf '%s\n' "$body" | sed 's/^/  /')"
+  printf '(%s) %s:\n%s\n' "$count" "$label" "$(printf '%s\n' "$body" | markup_escape | sed 's/^/  /')"
 }
 
 update_software() {
@@ -228,11 +263,13 @@ display)
   ;;
 refresh)
   case "${2:-}" in
-  software) update_software ;;
-  firmware) update_firmware ;;
+  software) refresh_locked "$SOFTWARE_CACHE" update_software ;;
+  firmware) refresh_locked "$FIRMWARE_CACHE" update_firmware ;;
   all)
-    update_software
-    update_firmware
+    rc=0
+    refresh_locked "$SOFTWARE_CACHE" update_software || rc=1
+    refresh_locked "$FIRMWARE_CACHE" update_firmware || rc=1
+    exit "$rc"
     ;;
   *) usage ;;
   esac
