@@ -122,13 +122,20 @@ update_software() {
     aur_count=$(count_lines "$aur_updates")
   fi
 
-  if grep -q 'srv' "$HOME/.ssh/config" 2>/dev/null; then
+  # only if a "Host" line names srv (ssh keywords are case-insensitive)
+  if grep -qiE '^[[:space:]]*Host[[:space:]](.*[[:space:]])?srv([[:space:]]|$)' "$HOME/.ssh/config" 2>/dev/null; then
+    # Never block on prompts or a dead link: BatchMode fails instead of asking
+    # for passwords/host keys, ConnectTimeout bounds the connect, ServerAlive
+    # drops a link that dies mid-check, and timeout caps a stuck remote run.
     # ssh passes through checkupdates' exit code; 255 = ssh itself failed
-    svr=$(ssh srv checkupdates 2>/dev/null)
+    svr=$(timeout 120 ssh -o BatchMode=yes -o ConnectTimeout=5 \
+      -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+      srv checkupdates 2>/dev/null)
     rc=$?
     case $rc in
     0) ;;
     2) svr='' ;;
+    124) errors+=("svr: timed out after 120s") ;;
     255) errors+=("svr: ssh failed (exit $rc)") ;;
     *) errors+=("svr: checkupdates failed (exit $rc)") ;;
     esac
