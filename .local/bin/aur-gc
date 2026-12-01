@@ -1,14 +1,29 @@
-#!/bin/bash
-# Remove unused build files in aur-sync cache
-XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
-AURDEST=${AURDEST:-$XDG_CACHE_HOME/aurutils/sync}
+#!/usr/bin/env bash
+# aur-gc - delete untracked build files in the aur-sync cache, list stale dirs
+set -euo pipefail
+shopt -s nullglob
 
-# Assumes build files were retrieved through git(1)
-find "$AURDEST" -name .git -execdir git clean -xdf \;
+AURDEST=${AURDEST:-${XDG_CACHE_HOME:-$HOME/.cache}/aurutils/sync}
+status=0
 
-# Print directories which do not contain a PKGBUILD file
-for d in "$AURDEST"/*; do
-   if [[ -d $d ]] && [[ ! -f $d/PKGBUILD ]]; then
-       printf '%s\n' "$d"
-   fi
+# Remove everything git does not track: src/, pkg/, downloaded sources and
+# VCS clones of -git packages (re-fetched in full on the next build).
+# Only the top-level AUR clones; -ff also removes nested checkouts in src/.
+# Keep going past a dir that fails (e.g. root-owned files from a chroot build).
+for d in "$AURDEST"/*/; do
+  if [[ -d ${d}.git ]]; then
+    if ! git -C "$d" clean -xdff; then
+      printf 'aur-gc: clean failed: %s\n' "${d%/}" >&2
+      status=1
+    fi
+  fi
 done
+
+# Print (don't delete) directories which do not contain a PKGBUILD file
+for d in "$AURDEST"/*/; do
+  if [[ ! -f ${d}PKGBUILD ]]; then
+    printf '%s\n' "${d%/}"
+  fi
+done
+
+exit "$status"
