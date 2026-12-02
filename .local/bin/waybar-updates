@@ -5,6 +5,7 @@ readonly CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}"
 readonly SOFTWARE_CACHE="$CACHE_DIR/waybar-updates.software"
 readonly FIRMWARE_CACHE="$CACHE_DIR/waybar-updates.firmware"
 readonly MAX_LINES=15
+readonly LOCK_WAIT=300 # seconds to wait for an in-progress refresh
 
 usage() {
   printf 'Usage: %s refresh <software|firmware|all>\n' "${0##*/}" >&2
@@ -31,24 +32,83 @@ trim_lines() {
   fi
 }
 
-json_escape() {
-  jq -Rsa .
+# waybar renders custom-module tooltips as pango markup: escape untrusted text
+# (package lines, LVFS names/summaries) so a stray & or < can't break it
+markup_escape() {
+  sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
 
 normalize_tooltip() {
   local text=$1
-  text=${text%$'\n'}
-  text=${text//$'\n'/$'\r'}
-  printf '%s' "$text"
+  printf '%s' "${text%$'\n'}"
 }
 
+# write_cache <file> <tooltip> <alt> [error...]
+# With no errors, the result is also saved as the last good result
+# (last_ok/last_ok_at; waybar ignores these extra keys). With errors, the cache
+# gets alt=error and a tooltip listing the failures above the last good result,
+# so a failed check never reads as "Up to date".
 write_cache() {
   local file=$1 tooltip=$2 alt=$3
+  shift 3
+  local now last_ok='' last_ok_at='' err
+
+  printf -v now '%(%a %b %d %H:%M)T' -1
+
+  if (($# == 0)); then
+    last_ok=$(normalize_tooltip "$tooltip")
+    last_ok_at=$now
+  else
+    if [[ -f $file ]]; then
+      last_ok=$(jq -r '.last_ok // empty' "$file" 2>/dev/null)
+      last_ok_at=$(jq -r '.last_ok_at // empty' "$file" 2>/dev/null)
+    fi
+
+    alt='error'
+    tooltip="Check failed ($now):"
+    for err; do
+      tooltip+=$'\n'"  $(printf '%s' "$err" | markup_escape)"
+    done
+    if [[ -n $last_ok ]]; then
+      tooltip+=$'\n\n'"Last successful check (${last_ok_at}):"$'\n'"$last_ok"
+    fi
+  fi
+
   tooltip=$(normalize_tooltip "$tooltip")
 
-  printf '{"tooltip":%s,"alt":%s}\n' \
-    "$(printf '%s' "$tooltip" | json_escape)" \
-    "$(printf '%s' "$alt" | json_escape)" >"$file"
+  # Atomic replace: build the JSON in a temp file in the same directory, then
+  # rename over the cache, so `display` never sees an empty or partial file.
+  local tmp
+  tmp=$(mktemp "$file.XXXXXX") || return 1
+  if jq -cn --arg tooltip "$tooltip" --arg alt "$alt" \
+    --arg last_ok "$last_ok" --arg last_ok_at "$last_ok_at" \
+    '{$tooltip, $alt, $last_ok, $last_ok_at}' >"$tmp" &&
+    chmod 644 "$tmp" && mv -f "$tmp" "$file"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+# refresh_locked <cache-file> <update-function>
+# One refresh per cache at a time (timer vs. right-click). If another refresh
+# of the same cache is already running, wait for it and use its result rather
+# than repeating the check; the caller's waybar signal then shows fresh data.
+refresh_locked() {
+  local cache=$1 fn=$2 lock fd
+  lock="${XDG_RUNTIME_DIR:-$CACHE_DIR}/${cache##*/}.lock"
+
+  exec {fd}>>"$lock" || return 1
+  if flock -n "$fd"; then
+    "$fn"
+  elif flock -w "$LOCK_WAIT" "$fd"; then
+    printf '%s: %s refresh already ran, using its result\n' "${0##*/}" "${cache##*.}" >&2
+  else
+    printf '%s: gave up waiting %ss for running %s refresh\n' "${0##*/}" "$LOCK_WAIT" "${cache##*.}" >&2
+    exec {fd}>&-
+    return 1
+  fi
+  exec {fd}>&-
 }
 
 read_cache() {
@@ -67,36 +127,70 @@ append_block() {
 
   [[ -n $body ]] || return 0
 
-  printf '(%s) %s:\n%s\n' "$count" "$label" "$(printf '%s\n' "$body" | sed 's/^/  /')"
+  printf '(%s) %s:\n%s\n' "$count" "$label" "$(printf '%s\n' "$body" | markup_escape | sed 's/^/  /')"
 }
 
 update_software() {
-  local pac='' aur_updates='' svr=''
-  local pac_count=0 aur_count=0 svr_count=0
+  local pac='' aur_updates='' srv='' rc
+  local pac_count=0 aur_count=0 srv_count=0
   local tooltip='' alt='uptodate'
+  local errors=()
 
-  pac=$(checkupdates --nocolor 2>/dev/null || true)
+  # checkupdates: 0 = updates, 2 = none, anything else = error (e.g. offline)
+  pac=$(checkupdates --nocolor 2>/dev/null)
+  rc=$?
+  case $rc in
+  0) ;;
+  2) pac='' ;;
+  *) errors+=("pac: checkupdates failed (exit $rc)") ;;
+  esac
   pac_count=$(count_lines "$pac")
 
   if command -v aur >/dev/null 2>&1 && aur repo -d paks >/dev/null 2>&1; then
-    aur_updates=$(aur repo -d paks --list 2>/dev/null | aur vercmp 2>/dev/null || true)
+    # aur vercmp exits 0 with or without updates; pipefail catches either side failing
+    aur_updates=$(
+      set -o pipefail
+      aur repo -d paks --list 2>/dev/null | aur vercmp 2>/dev/null
+    )
+    rc=$?
+    ((rc == 0)) || errors+=("aur: query failed (exit $rc)")
     aur_count=$(count_lines "$aur_updates")
   fi
 
-  if grep -q 'srv' "$HOME/.ssh/config" 2>/dev/null; then
-    svr=$(ssh srv checkupdates 2>/dev/null || true)
-    svr_count=$(count_lines "$svr")
+  # only if a "Host" line names srv (ssh keywords are case-insensitive)
+  if grep -qiE '^[[:space:]]*Host[[:space:]](.*[[:space:]])?srv([[:space:]]|$)' "$HOME/.ssh/config" 2>/dev/null; then
+    # Never block on prompts or a dead link: BatchMode fails instead of asking
+    # for passwords/host keys, ConnectTimeout bounds the connect, ServerAlive
+    # drops a link that dies mid-check, and timeout caps a stuck remote run.
+    # ssh passes through checkupdates' exit code; 255 = ssh itself failed
+    srv=$(timeout 120 ssh -o BatchMode=yes -o ConnectTimeout=5 \
+      -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+      srv checkupdates 2>/dev/null)
+    rc=$?
+    case $rc in
+    0) ;;
+    2) srv='' ;;
+    124) errors+=("srv: timed out after 120s") ;;
+    255) errors+=("srv: ssh failed (exit $rc)") ;;
+    *) errors+=("srv: checkupdates failed (exit $rc)") ;;
+    esac
+    srv_count=$(count_lines "$srv")
   fi
 
-  if ((pac_count == 0 && aur_count == 0 && svr_count == 0)); then
+  if ((${#errors[@]} > 0)); then
+    write_cache "$SOFTWARE_CACHE" '' 'error' "${errors[@]}"
+    return
+  fi
+
+  if ((pac_count == 0 && aur_count == 0 && srv_count == 0)); then
     tooltip='Up to date'
   else
     ((pac_count > 0)) && alt='pac' || alt='nopac'
     ((aur_count > 0)) && alt+='_aur'
-    ((svr_count > 0)) && alt+='_svr'
+    ((srv_count > 0)) && alt+='_srv'
 
-    if ((svr_count > 0)); then
-      tooltip+=$(append_block "svr" "$svr_count" "$(trim_lines "$svr")")
+    if ((srv_count > 0)); then
+      tooltip+=$(append_block "srv" "$srv_count" "$(trim_lines "$srv")")
       tooltip+=$'\n'
     fi
 
@@ -115,21 +209,39 @@ update_software() {
 }
 
 update_firmware() {
-  local raw='' parsed='' count=0 tooltip='' alt='uptodate'
+  local raw='' parsed='' count=0 tooltip='' alt='uptodate' rc
+  local errors=()
 
-  fwupdmgr refresh 2>/dev/null || true
-  raw=$(fwupdmgr get-updates --json 2>/dev/null || true)
+  # refresh: 0 = downloaded, 2 = metadata already current; stdout goes to the journal
+  fwupdmgr refresh 2>/dev/null
+  rc=$?
+  ((rc == 0 || rc == 2)) || errors+=("lvfs: metadata refresh failed (exit $rc)")
 
-  parsed=$(
-    printf '%s' "$raw" | jq -r '
-      [.Devices[]? as $d
-        | $d.Releases[]?
-        | "\($d.Name)\n   - \(.Version): \(.Summary)"
-      ] | .[]
-    ' 2>/dev/null || true
-  )
+  # get-updates: 0 = updates, 2 = none
+  raw=$(fwupdmgr get-updates --json 2>/dev/null)
+  rc=$?
+  case $rc in
+  0)
+    if count=$(printf '%s' "$raw" | jq -e '[.Devices[]? | .Releases[]?] | length' 2>/dev/null); then
+      parsed=$(
+        printf '%s' "$raw" | jq -r '
+          .Devices[]? as $d
+          | $d.Releases[]?
+          | "\($d.Name)\n   - \(.Version): \(.Summary)"
+        '
+      )
+    else
+      errors+=("fwupd: unreadable get-updates output")
+    fi
+    ;;
+  2) count=0 ;;
+  *) errors+=("fwupd: get-updates failed (exit $rc)") ;;
+  esac
 
-  count=$(count_lines "$parsed")
+  if ((${#errors[@]} > 0)); then
+    write_cache "$FIRMWARE_CACHE" '' 'error' "${errors[@]}"
+    return
+  fi
 
   if ((count == 0)); then
     tooltip='Up to date'
@@ -151,11 +263,13 @@ display)
   ;;
 refresh)
   case "${2:-}" in
-  software) update_software ;;
-  firmware) update_firmware ;;
+  software) refresh_locked "$SOFTWARE_CACHE" update_software ;;
+  firmware) refresh_locked "$FIRMWARE_CACHE" update_firmware ;;
   all)
-    update_software
-    update_firmware
+    rc=0
+    refresh_locked "$SOFTWARE_CACHE" update_software || rc=1
+    refresh_locked "$FIRMWARE_CACHE" update_firmware || rc=1
+    exit "$rc"
     ;;
   *) usage ;;
   esac

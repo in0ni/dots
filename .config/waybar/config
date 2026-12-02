@@ -1,17 +1,20 @@
 {
   "layer": "top",
-  "modules-left": ["hyprland/workspaces", "hyprland/submap", "hyprland/window"],
+  "modules-left": [
+    "hyprland/workspaces",
+    "hyprland/submap",
+    "hyprland/window"
+  ],
   "modules-center": [
     "custom/pomodoro",
-    "clock",
     "custom/sunset",
+    "clock",
+    "custom/updates_firmware",
     "custom/updates_software"
   ],
   "modules-right": [
-    "custom/updates_firmware",
-    "idle_inhibitor",
-    "power-profiles-daemon",
     "custom/x1profile",
+    "custom/systatus",
     "cpu",
     "memory",
     "disk",
@@ -20,7 +23,8 @@
     "network",
     "bluetooth",
     "pulseaudio",
-    "tray"
+    "tray",
+    "idle_inhibitor"
   ],
   "hyprland/workspaces": {
     "format": "{icon}",
@@ -73,12 +77,30 @@
     }
   },
   "custom/x1profile": {
-    "interval": 1,
+    "interval": 2,
     "return-type": "json",
     "exec": "waybar-x1profile get-profile",
     "exec-if": "exit 0",
-    "format-icons": ["", "", ""],
+    "format-icons": [
+      "",
+      "",
+      ""
+    ],
     "format": "{icon}"
+  },
+  "custom/systatus": {
+    "signal": 4,
+    "interval": 60,
+    "return-type": "json",
+    "exec": "waybar-systatus status",
+    "exec-if": "exit 0",
+    "format": "{icon}",
+    "format-icons": {
+      "ok": "",
+      "warning": "",
+      "critical": ""
+    },
+    "on-click-right": "pkill -RTMIN+4 waybar"
   },
   "custom/updates_software": {
     "signal": 1,
@@ -89,11 +111,11 @@
       "error": "",
       "pac": "",
       "pac_aur": "°",
-      "pac_svr": "†",
-      "pac_aur_svr": "†°",
+      "pac_srv": "†",
+      "pac_aur_srv": "†°",
       "nopac_aur": " °",
-      "nopac_svr": "†",
-      "nopac_aur_svr": "† °"
+      "nopac_srv": "†",
+      "nopac_aur_srv": "† °"
     },
     "return-type": "json",
     "exec": "waybar-updates display software",
@@ -110,7 +132,7 @@
     },
     "return-type": "json",
     "exec": "waybar-updates display firmware",
-    "on-click-right": "waybar-updates refresh firmware; pkill -RTMIN+1 waybar"
+    "on-click-right": "waybar-updates refresh firmware; pkill -RTMIN+2 waybar"
   },
   "clock": {
     "interval": 1,
@@ -121,7 +143,10 @@
   "custom/sunset": {
     "signal": 3,
     "format": "{icon}",
-    "format-icons": ["", ""],
+    "format-icons": [
+      "",
+      ""
+    ],
     "interval": 120,
     "exec": "wm-sunset waybar",
     "return-type": "json",
@@ -145,7 +170,9 @@
   "disk": {
     "interval": 5,
     "format": "{percentage_used} ",
-    "path": "/",
+    "paths": [
+      "/"
+    ],
     "states": {
       "critical": 90
     }
@@ -154,7 +181,9 @@
     "interval": 1,
     "critical-threshold": 80,
     "format": "{temperatureC}° {icon}",
-    "format-icons": [""]
+    "format-icons": [
+      ""
+    ]
   },
   "battery": {
     "interval": 60,
@@ -172,7 +201,9 @@
     "format-plugged": "{capacity} ",
     "format-full": "{capacity} ",
     "format-alt": "{time} {icon}",
-    "format-icons": [""]
+    "format-icons": [
+      ""
+    ]
   },
   "network": {
     "interval": 2,
@@ -205,7 +236,11 @@
       "headset": "",
       "phone": "",
       "car": "",
-      "default": [" ", "", ""]
+      "default": [
+        " ",
+        "",
+        ""
+      ]
     },
     "on-click-right": "pavucontrol"
   },

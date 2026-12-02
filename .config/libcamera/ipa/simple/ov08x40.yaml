@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: CC0-1.0
+# Tuning for OmniVision OV08X40 (ThinkPad X1 Carbon Gen 12) on libcamera softISP.
+# NOT lab-calibrated -- hand-tuned starting point. Only these keys are read by
+# the 0.7.2 "simple" IPA: BlackLevel.blackLevel, Ccm.ccms. Awb/Adjust/Agc take
+# no parameters (listing them enables them, omitting disables them).
+%YAML 1.1
+---
+version: 1
+algorithms:
+  # 16-bit scale. OV08X40 pedestal is 64 @ 10-bit = 4096 @ 16-bit.
+  # Pinning it stops the histogram auto-estimator from creeping the black
+  # level up on low-contrast scenes (crushed/muddy shadows).
+  - BlackLevel:
+      blackLevel: 4096
+  - Awb:
+  # Colour correction. Sensor raw colour is desaturated/greenish; this is a
+  # moderate saturation boost with each row summing to 1.0 (keeps white white).
+  # Order: [ R<-R R<-G R<-B ; G<-R G<-G G<-B ; B<-R B<-G B<-B ].
+  # Interpolated by colour temperature estimated by Awb.
+  - Ccm:
+      ccms:
+        - ct: 2800
+          ccm: [ 1.55, -0.40, -0.15,
+                -0.30,  1.50, -0.20,
+                -0.05, -0.65,  1.70 ]
+        - ct: 6500
+          ccm: [ 1.60, -0.45, -0.15,
+                -0.25,  1.45, -0.20,
+                 0.00, -0.45,  1.45 ]
+  # Gamma/contrast (and saturation, now that Ccm is enabled) are runtime
+  # controls, not tuning keys.
+  - Adjust:
+  # Comment out if you see brightness pumping/flicker; exposure then stays fixed.
+  - Agc:
+...

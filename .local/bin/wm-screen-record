@@ -6,6 +6,17 @@ readonly RECORDER="wl-screenrec"
 readonly ICON="simplescreenrecorder-paused"
 readonly OUT_DIR="$HOME/Pictures"
 
+# HEVC 4:4:4 (no chroma subsampling -> crisp colored text) with constant-quality
+# rate control (ICQ): static screens cost almost nothing, motion gets bits as needed.
+# Lower global_quality = better/larger (~18-26 sane). Note: 4:4:4 HEVC plays in
+# mpv/VLC but not in browsers/phones; for sharing use: --codec avc + drop pixfmt/profile.
+readonly ENC_OPTS=(
+  --low-power=off
+  --codec hevc
+  --encode-pixfmt vuyx
+  --ffmpeg-encoder-options profile=rext,rc_mode=ICQ,global_quality=20
+)
+
 # Use pkill; pidof can be racy on fast start/stop patterns.
 if pkill -0 "$RECORDER" 2>/dev/null; then
   pkill -INT "$RECORDER"
@@ -18,7 +29,7 @@ geometry=$(slurp)
 
 filename="$OUT_DIR/screencast-$(date '+%Y.%m.%d_%H%M%S').mp4"
 
-if "$RECORDER" -g "$geometry" -f "$filename"; then
+if "$RECORDER" "${ENC_OPTS[@]}" -g "$geometry" -f "$filename"; then
   notify-send "Screencast captured" "Saved to $filename" -i "$ICON"
 else
   notify-send "Screencast failed" -i "$ICON" -u critical

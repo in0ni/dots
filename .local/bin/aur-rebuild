@@ -1,14 +1,48 @@
 #!/usr/bin/env bash
+# aur-rebuild - force-rebuild a package from its aur-sync build dir and reinstall it
+set -euo pipefail
 
-pkg="$1"
-repo="paks"
+repo=paks
+AURDEST=${AURDEST:-${XDG_CACHE_HOME:-$HOME/.cache}/aurutils/sync}
 
-pkg_dir=$(find $HOME/.cache/aurutils/sync/ -maxdepth 1 -name "$pkg")
-
-if [ -d "$pkg_dir" ]; then
-  cd "$pkg_dir"
-  aur build -fR -d "$repo"
-  sudo pacman -S "$pkg"
-else
-  echo "Error: no already built package found!"
+if (( $# != 1 )); then
+  printf 'usage: aur rebuild pkgbase\n' >&2
+  exit 1
 fi
+
+pkgbase=$1
+pkg_dir=$AURDEST/$pkgbase
+
+if [[ ! -f $pkg_dir/PKGBUILD ]]; then
+  printf 'aur-rebuild: %s: no PKGBUILD in %s\n' "$pkgbase" "$pkg_dir" >&2
+  exit 1
+fi
+
+cd "$pkg_dir"
+
+# Split packages: one pkgbase builds several pkgnames (e.g. ttf-pt-public-pack)
+srcinfo=$(makepkg --printsrcinfo)
+mapfile -t pkgnames < <(awk '$1 == "pkgname" { print $3 }' <<< "$srcinfo")
+if (( ! ${#pkgnames[@]} )); then
+  printf 'aur-rebuild: %s: no pkgname found in PKGBUILD\n' "$pkgbase" >&2
+  exit 1
+fi
+
+aur build --sign -fR -d "$repo"
+
+# Reinstall the members that are installed, always from $repo: [paks] comes
+# after [core]/[extra] in pacman.conf. pacman -Qq also matches provides, so
+# keep exact names only.
+mapfile -t targets < <(pacman -Qq "${pkgnames[@]}" 2>/dev/null \
+  | grep -Fxf <(printf '%s\n' "${pkgnames[@]}") || true)
+
+# None installed: install pkgbase if it is a member, otherwise all members
+if (( ! ${#targets[@]} )); then
+  if printf '%s\n' "${pkgnames[@]}" | grep -Fxq -- "$pkgbase"; then
+    targets=("$pkgbase")
+  else
+    targets=("${pkgnames[@]}")
+  fi
+fi
+
+sudo pacman -S "${targets[@]/#/$repo/}"

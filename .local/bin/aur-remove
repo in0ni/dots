@@ -1,12 +1,78 @@
 #!/usr/bin/env bash
 # aur-remove - remove listed packages from all local repositories
+set -euo pipefail
 
-if [ "$#" -eq 0 ]; then
+AURDEST=${AURDEST:-${XDG_CACHE_HOME:-$HOME/.cache}/aurutils/sync}
+
+if (( $# == 0 )); then
   printf 'usage: aur remove package [package ...]\n' >&2
   exit 1
 fi
 
-aur repo --list-path | while read -r repo_path; do
-  repo-remove "$repo_path" "$@"
-  paccache -c "${repo_path%/*}" -rvk0 "$@"
+repo_paths_out=$(aur repo --list-path)
+mapfile -t repo_paths <<< "$repo_paths_out"
+if [[ -z ${repo_paths[0]:-} ]]; then
+  printf 'aur-remove: no local repository found\n' >&2
+  exit 1
+fi
+
+synced=() remaining=()
+
+for repo_path in "${repo_paths[@]}"; do
+  repo_dir=${repo_path%/*}
+  repo_name=${repo_path##*/}
+  repo_name=${repo_name%%.db*}
+
+  listed_out=$(aur repo -d "$repo_name" --list | awk '{ print $1 }')
+  mapfile -t listed <<< "$listed_out"
+
+  # repo-remove aborts on any unknown name: only pass the ones this repo has
+  mapfile -t present < <(printf '%s\n' "${listed[@]}" | grep -Fxf <(printf '%s\n' "$@") || true)
+  # What stays in the repo, to protect split siblings' build dirs below
+  mapfile -t kept < <(printf '%s\n' "${listed[@]}" | grep -vFxf <(printf '%s\n' "$@") || true)
+  remaining+=("${kept[@]}")
+
+  if (( ! ${#present[@]} )); then
+    continue
+  fi
+
+  # Keep the database signature valid if the repository is signed
+  sign_args=()
+  if [[ -f $repo_path.sig ]]; then
+    sign_args=(--sign)
+  fi
+
+  repo-remove "${sign_args[@]}" "$repo_path" "${present[@]}"
+  paccache -c "$repo_dir" -rvk0 "${present[@]}"
+  synced+=("$repo_name")
+done
+
+if (( ! ${#synced[@]} )); then
+  printf 'aur-remove: no listed package found in any local repository\n' >&2
+  exit 1
+fi
+
+# Refresh pacman's copy of the changed repositories (only those)
+sudo pacsync -- "${synced[@]}"
+sudo pacsync --dbext=.files -- "${synced[@]}"
+
+# Build dirs are named by pkgbase. Trash one only if none of the packages it
+# builds is still in a local repository (split siblings keep it alive).
+for pkg in "$@"; do
+  dir=$AURDEST/$pkg
+  [[ -d $dir ]] || continue
+
+  members=("$pkg")
+  if [[ -f $dir/.SRCINFO ]]; then
+    mapfile -t members < <(awk '$1 == "pkgname" { print $3 }' "$dir/.SRCINFO")
+  fi
+
+  still=$(printf '%s\n' "${remaining[@]}" | grep -Fxf <(printf '%s\n' "${members[@]}") || true)
+  if [[ -n $still ]]; then
+    printf 'aur-remove: keeping %s, still in repo: %s\n' "$dir" "${still//$'\n'/ }"
+    continue
+  fi
+
+  trash-put -- "$dir"
+  printf 'aur-remove: trashed %s\n' "$dir"
 done

@@ -1,0 +1,15 @@
+# libcamera runtime config (user level; read by wireplumber's camera nodes and by cam/qcam).
+# Docs: Documentation/runtime_configuration.rst (libcamera 0.7)
+%YAML 1.1
+---
+version: 1
+configuration:
+  ipa:
+    # Searched as <dir>/<ipa>/<sensor>.yaml, i.e. .../ipa/simple/ov08x40.yaml.
+    # Must be absolute paths.
+    config_paths:
+      - /home/in0ni/.config/libcamera/ipa
+  software_isp:
+    # gpu (EGL debayer on the Intel iGPU) or cpu. gpu is already the default
+    # in 0.7.x; pinned here so it doesn't silently change.
+    mode: gpu
