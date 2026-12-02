@@ -42,13 +42,13 @@ Core:
   Max LLVM Compile Threads: 0
   Max SPURS Threads: 6
   PPU Accurate Non-Java Mode: false
+  PPU Accurate Vector Estimates: false
   PPU Accurate Vector NaN Values: false
   PPU Calling History: false
   PPU Debug: false
   PPU Decoder: Recompiler (LLVM)
-  PPU LLVM Greedy Mode: false
-  PPU LLVM Java Mode Handling: true
   PPU Profiler: false
+  PPU Reservation Priority Over SPUs: false
   PPU Set FPCC Bits: false
   PPU Set Saturation Bit: false
   PPU Threads: 2
@@ -100,6 +100,7 @@ Input/Output:
   Lock overlay input to player one: false
   Mouse: Basic
   Mouse Debug overlay: false
+  Mouse-based gyro enabled: false
   Move: "Null"
   Pad handler mode: Single-threaded
   Pad handler sleep (microseconds): 1000
@@ -107,6 +108,7 @@ Input/Output:
   SDL Camera ID: Default
   Show move cursor: false
   Turntable emulated controller: "Null"
+  USIO handler mode: Fighting Games
 Log:
   {}
 Miscellaneous:
@@ -129,6 +131,7 @@ Miscellaneous:
   Show shader compilation hint: true
   Show trophy popups: true
   Silence All Logs: false
+  Start Big Picture Mode on boot: false
   Start games in fullscreen mode: true
   Use native user interface: true
   Use recursive scan: false
@@ -169,6 +172,8 @@ System:
 VFS:
   Disk cache maximum size (MB): 5120
   Empty /dev_hdd0/tmp/: true
+  Emulate BD-ROM Read Speed: false
+  Emulate HDD Read Speed: false
   Enable /host_root/: false
   Initialize Directories: true
   Limit disk cache size: false
@@ -191,7 +196,9 @@ Video:
   Debug output: false
   Debug overlay: false
   Disable Asynchronous Memory Manager: false
+  Disable Blit Engine Upscaling: false
   Disable FIFO Reordering: false
+  Disable Hardware Blending: false
   Disable Hardware ColorSpace Remapping: false
   Disable MSL Fast Math: false
   Disable On-Disk Shader Cache: false
@@ -201,6 +208,7 @@ Video:
   Disable ZCull Occlusion Queries: false
   Driver Recovery Timeout: 1000000
   Driver Wake-Up Delay: 0
+  Emulate Extended Depth Range: false
   Emulate Special Depth Comparison: false
   Enable Frame Skip: false
   FidelityFX CAS Sharpening Intensity: 50
@@ -214,6 +222,8 @@ Video:
   MSAA: Auto
   Minimum Scalable Dimension: 16
   Multithreaded RSX: false
+  Native UI:
+    Default Font: Arial
   Output Scaling Mode: Bilinear
   Performance Overlay:
     Body Background (hex): "#002339FF"
@@ -269,7 +279,6 @@ Video:
     Asynchronous Queue Scheduler: Safe
     Asynchronous Texture Streaming: false
     Exclusive Fullscreen Mode: Automatic
-    Force primitive restart flag: false
     Use Re-BAR for GPU uploads: true
     VRAM allocation limit (MB): 65536
   Write Color Buffers: false
